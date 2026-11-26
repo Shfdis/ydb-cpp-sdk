@@ -1,0 +1,45 @@
+name: OIDC timeout diagnostic
+
+on:
+  push:
+    branches: [diagnose-macos-oidc-timeout]
+
+permissions:
+  contents: read
+
+jobs:
+  trace:
+    name: Trace OIDC on ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-26, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    steps:
+    - uses: actions/checkout@v4
+    - if: runner.os == 'Linux'
+      uses: ./.github/actions/prepare_vm
+    - if: runner.os == 'macOS'
+      uses: lukka/get-cmake@v3.27.7
+    - name: Configure on macOS
+      if: runner.os == 'macOS'
+      env:
+        DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+      run: |
+        brew install ccache libidn libidn2 libnghttp2 openssl@3 ragel yasm
+        cmake --preset release-test-clang \
+          -DCMAKE_PREFIX_PATH="$(brew --prefix libidn);$(brew --prefix libidn2);$(brew --prefix libnghttp2);$(brew --prefix openssl@3)" \
+          -DCURL_USE_PKGCONFIG=OFF
+    - name: Configure on Linux
+      if: runner.os == 'Linux'
+      run: cmake --preset release-test-clang
+    - name: Add timing probes
+      run: python3 .github/diagnostics/oidc-timeout-trace.py
+    - name: Build credentials unit executable
+      run: |
+        if [[ "$RUNNER_OS" = macOS ]]; then
+          export DEVELOPER_DIR=/Applications/Xcode_26.3.app/Contents/Developer
+        fi
+        cmake --build --preset default --target client-oidc_ut --parallel 3
+    - name: Trace streaming token expiry
+      run: build/tests/unit/client/client-oidc_ut +TOidcCredentials::DeviceRejectsStreamingTokenReceivedAfterExpiry
