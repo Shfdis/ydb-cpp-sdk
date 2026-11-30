@@ -1,6 +1,8 @@
 name: Publish release artifacts
 
 on:
+  push:
+    branches: [ci/sdk-release-verify]
   release:
     types: [published]
   workflow_dispatch:
