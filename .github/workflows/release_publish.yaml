@@ -1,6 +1,8 @@
 name: Publish release artifacts
 
 on:
+  push:
+    branches: [ci/sdk-release-verify-windows]
   release:
     types: [published]
   workflow_dispatch:
@@ -43,6 +45,7 @@ jobs:
           echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
   linux:
+    if: ${{ false }}
     name: SDK packages (Ubuntu 24.04 x64)
     needs: release
     runs-on: ubuntu-24.04
@@ -111,6 +114,7 @@ jobs:
           if-no-files-found: error
 
   macos:
+    if: ${{ false }}
     name: SDK package (macOS arm64)
     needs: release
     runs-on: macos-26
