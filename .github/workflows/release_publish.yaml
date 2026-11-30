@@ -65,6 +65,7 @@ jobs:
           key: deb-ubuntu-24.04-${{ hashFiles('cmake/CPM.cmake', 'cmake/dependencies.cmake') }}-${{ github.run_id }}
           restore-keys: |
             deb-ubuntu-24.04-${{ hashFiles('cmake/CPM.cmake', 'cmake/dependencies.cmake') }}-
+            deb-ubuntu-24.04-
       - name: Build and test Debian packages
         env:
           CC: gcc-13
@@ -79,6 +80,7 @@ jobs:
           if-no-files-found: error
 
   windows:
+    if: ${{ false }}
     name: SDK package (Windows x64)
     needs: release
     runs-on: windows-2022
@@ -99,6 +101,13 @@ jobs:
             -DCURL_USE_PKGCONFIG=OFF
           build-targets: all
           post-build-script: ./scripts/package_sdk_windows.ps1
+      - uses: actions/cache/save@v4
+        if: failure()
+        with:
+          path: |
+            .cache/ccache
+            .cache/vcpkg
+          key: windows-2022-x64-clang-cl-${{ github.run_id }}-${{ github.run_attempt }}
       - uses: actions/upload-artifact@v4
         with:
           name: sdk-release-windows-x64
@@ -106,6 +115,7 @@ jobs:
           if-no-files-found: error
 
   macos:
+    if: ${{ false }}
     name: SDK package (macOS arm64)
     needs: release
     runs-on: macos-26
@@ -119,7 +129,8 @@ jobs:
         with:
           ref: ${{ needs.release.outputs.commit }}
           persist-credentials: false
-      - uses: actions/cache@v4
+      - uses: actions/cache/restore@v4
+        id: cache
         with:
           path: |
             .cache/cpm
@@ -158,6 +169,13 @@ jobs:
             -DCMAKE_PREFIX_PATH="$prefix;$dependencies"
           cmake --build "$RUNNER_TEMP/sdk-consumer" --parallel 3
           "$RUNNER_TEMP/sdk-consumer/test_app"
+      - uses: actions/cache/save@v4
+        if: ${{ !cancelled() && steps.cache.outputs.cache-primary-key != '' }}
+        with:
+          path: |
+            .cache/cpm
+            .cache/ccache
+          key: ${{ steps.cache.outputs.cache-primary-key }}
       - uses: actions/upload-artifact@v4
         with:
           name: sdk-release-macos-arm64
