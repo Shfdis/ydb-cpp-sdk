@@ -1,0 +1,134 @@
+name: Verify LuaSQL cursor lifecycle
+
+on:
+  push:
+    branches: [ci/odbc-release-packages-check]
+
+permissions: {contents: read}
+
+jobs:
+  build:
+    timeout-minutes: 60
+    name: Build and validate ydb-odbc package
+    runs-on: ubuntu-24.04
+    outputs:
+      matrix: ${{ steps.registry.outputs.matrix }}
+      config: ${{ steps.registry.outputs.config }}
+      target_sha: ${{ steps.target.outputs.sha }}
+      package_sha256: ${{ steps.package.outputs.sha256 }}
+    env:
+      CPM_SOURCE_CACHE: ${{ github.workspace }}/.cache/cpm
+      CCACHE_DIR: ${{ github.workspace }}/.cache/ccache
+    steps:
+      - name: Resolve tested commit
+        id: target
+        run: echo 'sha=${{ github.sha }}' >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.target.outputs.sha }}
+      - name: Validate harness and create matrix
+        id: registry
+        run: |
+          python3 -m pip install --user --break-system-packages 'PyYAML==6.0.2'
+          harness=odbc/tests/frameworks/harness.py
+          python3 "$harness" registry
+          python3 -m unittest odbc.tests.test_integration_harness
+          echo "matrix=$(python3 "$harness" registry --matrix | jq -c '.include |= map(select(.consumer == "lua"))')" >> "$GITHUB_OUTPUT"
+          echo "config=$(python3 "$harness" registry --config)" >> "$GITHUB_OUTPUT"
+      - name: Restore dependency and compiler caches
+        uses: actions/cache@v4
+        with:
+          path: |
+            .cache/cpm
+            .cache/ccache
+          key: deb-ubuntu-24.04-${{ hashFiles('cmake/CPM.cmake', 'cmake/dependencies.cmake') }}-${{ github.run_id }}
+          restore-keys: |
+            deb-ubuntu-24.04-${{ hashFiles('cmake/CPM.cmake', 'cmake/dependencies.cmake') }}-
+      - name: Build ODBC package component
+        env:
+          YDB_DEB_COMPONENTS: ydb-odbc
+        run: ./scripts/build_cpack_deb_packages.sh build-odbc/packages
+      - name: Validate and upload package
+        id: package
+        shell: bash
+        run: |
+          shopt -s nullglob
+          packages=(build-odbc/packages/ydb-odbc_*.deb)
+          test "${#packages[@]}" -eq 1
+          sha256sum "${packages[0]}" > build-odbc/packages/ydb-odbc.sha256
+          dpkg-deb -f "${packages[0]}" > build-odbc/packages/ydb-odbc.control
+          echo "sha256=$(sha256sum "${packages[0]}" | cut -d ' ' -f1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ydb-odbc-package
+          path: build-odbc/packages/ydb-odbc*
+          if-no-files-found: error
+          retention-days: 3
+      - name: Run package contract
+        continue-on-error: true
+        env:
+          DRIVER_COMMIT: ${{ steps.target.outputs.sha }}
+          YDB_TEST_IMAGE: ${{ fromJSON(steps.registry.outputs.config).ydb.image }}
+          YDB_ENDPOINT: ${{ fromJSON(steps.registry.outputs.config).ydb.endpoint }}
+          YDB_DATABASE: ${{ fromJSON(steps.registry.outputs.config).ydb.database }}
+        run: >-
+          python3 odbc/tests/frameworks/harness.py launch --consumer package-contract
+          --runtime-image '${{ fromJSON(steps.registry.outputs.config).package_runtime_image }}'
+          --package build-odbc/packages/ydb-odbc_*.deb --results results/package-contract
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: odbc-results-package-contract
+          path: results/package-contract
+          if-no-files-found: warn
+          retention-days: 14
+  consumers:
+    timeout-minutes: 40
+    name: ${{ matrix.display_name }} (${{ matrix.mode }})
+    needs: build
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.build.outputs.matrix) }}
+    services:
+      ydb:
+        image: ${{ fromJSON(needs.build.outputs.config).ydb.image }}
+        ports: [2136:2136]
+        env: {YDB_USE_IN_MEMORY_PDISKS: true, YDB_TABLE_ENABLE_PREPARED_DDL: true, YDB_READINESS_ENABLE_DDL: 'false'}
+        options: --hostname localhost
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.build.outputs.target_sha }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: ydb-odbc-package
+          path: package
+      - name: Wait for YDB
+        shell: bash
+        run: |
+          for attempt in $(seq 1 60); do
+            docker exec -e YDB_READINESS_ENABLE_DDL=true '${{ job.services.ydb.id }}' \
+              bash /health_check --readiness >/dev/null 2>&1 && exit 0
+            sleep 2
+          done
+          docker logs '${{ job.services.ydb.id }}' || true
+          exit 1
+      - name: Run consumer
+        env:
+          DRIVER_COMMIT: ${{ needs.build.outputs.target_sha }}
+          YDB_TEST_IMAGE: ${{ fromJSON(needs.build.outputs.config).ydb.image }}
+          YDB_ENDPOINT: ${{ fromJSON(needs.build.outputs.config).ydb.endpoint }}
+          YDB_DATABASE: ${{ fromJSON(needs.build.outputs.config).ydb.database }}
+        run: >-
+          python3 odbc/tests/frameworks/harness.py launch --consumer '${{ matrix.consumer }}'
+          --mode '${{ matrix.mode }}'
+          --runtime-image '${{ matrix.runtime_image }}' --package package/ydb-odbc_*.deb
+          --results 'results/${{ matrix.run_id }}'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: odbc-results-${{ matrix.run_id }}
+          path: results/${{ matrix.run_id }}
+          if-no-files-found: warn
+          retention-days: 14
