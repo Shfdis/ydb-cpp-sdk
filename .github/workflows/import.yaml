@@ -1,7 +1,11 @@
 name: Import
 
 on:
-  workflow_dispatch:
+  push:
+    branches: [ci/retry-sdk-import]
+
+permissions:
+  contents: write
 
 jobs:
   import-ydb-sdk:
@@ -68,26 +72,16 @@ jobs:
             git -C ydb-cpp-sdk show -s --pretty=medium
           done
 
-      - name: Create Pull Request
+      - name: Push imported commits to fork
+        if: github.repository != 'ydb-platform/ydb-cpp-sdk'
         run: |
           cd ydb-cpp-sdk
-          sudo apt-get -y install gh
-
           GENERATION=$(cat .github/import_generation.txt)
-
+          if ! git show-ref --verify --quiet "refs/heads/import-pr-$GENERATION"; then
+            echo "No import branch to publish"
+            exit 0
+          fi
           echo "$((GENERATION + 1))" > .github/import_generation.txt
-
           git add .github/import_generation.txt
           git commit -m "Update import generation: $GENERATION"
-
-          git remote add token-origin https://${{ secrets.GITHUB_TOKEN }}@github.com/ydb-platform/ydb-cpp-sdk.git
-          git push token-origin import-pr-$GENERATION
-
-          gh pr create \
-            --base ${{ github.ref_name }} \
-            --head import-pr-$GENERATION \
-            --title "Import YDB C++ SDK $GENERATION" \
-            --body "Automatic import of new commits from ydb repository" \
-            --draft
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          git push origin "HEAD:refs/heads/import-retry-${GITHUB_RUN_ID}"
