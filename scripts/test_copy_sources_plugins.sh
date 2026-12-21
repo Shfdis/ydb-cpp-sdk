@@ -50,7 +50,7 @@ while IFS= read -r path; do
     install -D "$REPO_ROOT/$path" "$MONOREPO/ydb/public/sdk/cpp/$path"
 done < <(
     printf '%s\n' src/library/grpc/client/grpc_common.h src/library/string_utils/base64/{base64.h,base64.cpp}
-    sed -n 's|^+++ b/||p' "$REPO_ROOT"/.github/scripts/{windows-sdk-compat,reader-metrics-tests}.patch
+    sed -n 's|^+++ b/||p' "$REPO_ROOT"/.github/scripts/reader-metrics-tests.patch
 )
 
 # Replay an upstream snapshot where a histogram helper now precedes TReaderSlot.
@@ -84,7 +84,7 @@ mkdir -p "$OSS/contrib/libs/libc_compat"
 mkdir -p "$OSS/tools/enum_parser"
 mkdir -p "$OSS/.git"
 mkdir -p "$OSS/.github/scripts"
-cp "$REPO_ROOT"/.github/scripts/{windows-sdk-compat,reader-*-tests}.patch "$OSS/.github/scripts/"
+cp "$REPO_ROOT"/.github/scripts/reader-*-tests.patch "$OSS/.github/scripts/"
 mkdir -p "$OSS/plugins/trace/otel"
 mkdir -p "$OSS/plugins/metrics/otel"
 mkdir -p "$OSS/include/ydb-cpp-sdk"

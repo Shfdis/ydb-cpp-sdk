@@ -308,7 +308,7 @@ do
 done
 
 # Preserve standalone SDK adaptations that are absent from the source tree.
-patches=(windows-sdk-compat.patch reader-metrics-tests.patch)
+patches=(reader-metrics-tests.patch)
 
 # The import replays commits individually. These unit tests appeared between
 # server-backed tests in two separate upstream changes.
